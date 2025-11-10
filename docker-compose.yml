@@ -13,7 +13,7 @@ services:
       - api-gateway-1-certs:/app/certs
     environment:
       - PORT=8080
-      - ENABLE_HTTPS=false  # HTTPS handled by reverse proxy
+      - ENABLE_HTTPS=false
       - SERVICE_USER_URL=http://user_management_api:5002
       - SERVICE_DONATION_URL=http://donation-api:5000
       - SERVICE_CART_URL=http://shopping-cart-api:5003
@@ -35,7 +35,8 @@ services:
       notification-api:
         condition: service_started
     networks:
-      - mobile-network
+      - frontend-network
+      - backend-network
     restart: unless-stopped
     labels:
       - "load-balancer.weight=3"
@@ -75,7 +76,8 @@ services:
       notification-api:
         condition: service_started
     networks:
-      - mobile-network
+      - frontend-network
+      - backend-network
     restart: unless-stopped
     labels:
       - "load-balancer.weight=2"
@@ -115,7 +117,8 @@ services:
       notification-api:
         condition: service_started
     networks:
-      - mobile-network
+      - frontend-network
+      - backend-network
     restart: unless-stopped
     labels:
       - "load-balancer.weight=1"
@@ -149,7 +152,7 @@ services:
       start_period: 10s
     restart: unless-stopped
     networks:
-      - mobile-network
+      - frontend-network
     labels:
       - "description=Reverse Proxy with Load Balancer for FE_Mobile"
       - "service=reverse-proxy"
@@ -157,7 +160,7 @@ services:
       - "load-balancer.algorithm=least_conn"
       - "load-balancer.instances=3"
 
-  # Donation API (Flask + Mongo + Redis)
+  # Donation API (Flask + Mongo + Redis) - Backend Services
   donation-api:
     build:
       context: ../BE_Donation
@@ -184,7 +187,8 @@ services:
       timeout: 5s
       retries: 3
     networks:
-      - mobile-network
+      - backend-network
+      - database-network
 
   # Notification API (Flask)
   notification-api:
@@ -206,7 +210,7 @@ services:
       - MAILJET_API_KEY_PRIVATE=${MAILJET_API_KEY_PRIVATE}
       - MAIL_SENDER=${MAIL_SENDER}
     networks:
-      - mobile-network
+      - backend-network
 
   # Notification broker API (enqueue service)
   notification-broker-api:
@@ -226,7 +230,8 @@ services:
       rabbitmq:
         condition: service_started
     networks:
-      - mobile-network
+      - backend-network
+      - messaging-network
 
   # Shopping Cart API (Flask + Mongo)
   shopping-cart-api:
@@ -251,7 +256,8 @@ services:
       timeout: 5s
       retries: 3
     networks:
-      - mobile-network
+      - backend-network
+      - database-network
 
   # User Management API (Flask + MySQL)
   user_management_api:
@@ -273,7 +279,8 @@ services:
       mysql:
         condition: service_healthy
     networks:
-      - mobile-network
+      - backend-network
+      - database-network
 
   # Celery worker for async notifications
   notification-worker:
@@ -299,7 +306,8 @@ services:
       notification-api:
         condition: service_started
     networks:
-      - mobile-network
+      - backend-network
+      - messaging-network
 
   # Redis consumer
   notification-consumer:
@@ -327,21 +335,22 @@ services:
       notification-api:
         condition: service_started
     networks:
-      - mobile-network
+      - backend-network
+      - messaging-network
 
-  # Databases and cache
+  # Databases and cache - Isolated Network
   mongo:
     image: mongo:latest
     container_name: mobile-mongo
     restart: always
     ports:
-      - "27018:27017"  # Different port to avoid conflict with FE_web
+      - "27018:27017"
     environment:
       - MONGO_INITDB_DATABASE=donationsdb
     volumes:
       - mobile_mongo_data:/data/db
     networks:
-      - mobile-network
+      - database-network
     healthcheck:
       test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
       interval: 10s
@@ -354,7 +363,7 @@ services:
     container_name: mobile-mysql
     restart: unless-stopped
     ports:
-      - "3308:3306"  # Different port to avoid conflict with FE_web
+      - "3308:3306"
     environment:
       - MYSQL_ROOT_PASSWORD=root
       - MYSQL_DATABASE=user_management
@@ -364,7 +373,7 @@ services:
       - mobile_mysql_data:/var/lib/mysql
       - ../BE_User_Management/init-mysql.sql:/docker-entrypoint-initdb.d/init-mysql.sql:ro
     networks:
-      - mobile-network
+      - database-network
     healthcheck:
       test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
       timeout: 20s
@@ -375,22 +384,22 @@ services:
     container_name: mobile-redis
     restart: unless-stopped
     ports:
-      - "6380:6379"  # Different port to avoid conflict with FE_web
+      - "6380:6379"
     networks:
-      - mobile-network
+      - database-network
     command: ["redis-server", "--save", "", "--appendonly", "no"]
 
   rabbitmq:
     image: rabbitmq:3-management
     container_name: mobile-rabbitmq
     ports:
-      - "5673:5672"   # Different port to avoid conflict with FE_web
-      - "15673:15672" # Different port to avoid conflict with FE_web
+      - "5673:5672"
+      - "15673:15672"
     environment:
       - RABBITMQ_DEFAULT_USER=guest
       - RABBITMQ_DEFAULT_PASS=guest
     networks:
-      - mobile-network
+      - messaging-network
 
 volumes:
   mobile_mongo_data:
@@ -407,7 +416,25 @@ volumes:
     driver: local
 
 networks:
-  mobile-network:
+  # Frontend Network - Public facing
+  frontend-network:
     driver: bridge
-    name: mobile-network
+    name: mobile-frontend-network
 
+  # Backend Network - Internal services
+  backend-network:
+    driver: bridge
+    name: mobile-backend-network
+    internal: true  # No external access
+
+  # Database Network - Only for databases
+  database-network:
+    driver: bridge
+    name: mobile-database-network
+    internal: true  # No external access
+
+  # Messaging Network - For message brokers
+  messaging-network:
+    driver: bridge
+    name: mobile-messaging-network
+    internal: true  # No external access
