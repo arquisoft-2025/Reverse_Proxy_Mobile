@@ -157,7 +157,7 @@ services:
       - "description=Reverse Proxy with Load Balancer for FE_Mobile"
       - "service=reverse-proxy"
       - "load-balancer=enabled"
-      - "load-balancer.algorithm=least_conn"
+      - "load-balancer.algorithm=round_robin"
       - "load-balancer.instances=3"
 
   # Donation API (Flask + Mongo + Redis) - Backend Services
